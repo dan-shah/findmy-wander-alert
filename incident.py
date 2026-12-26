@@ -15,10 +15,14 @@ TIMING_SLACK_S = 10.0
 
 @dataclass(frozen=True)
 class Fix:
-    lat: float
-    lon: float
+    lat: float | None              # None when the source only knows a place name
+    lon: float | None
     ts: float                      # epoch seconds (UTC) the location was reported
     accuracy_m: float | None = None
+    # Set by sources without coordinates (findmy_app_source):
+    place: str | None = None       # e.g. "Main Rd, Springfield"
+    zone: str | None = None        # home | away | uncertain, decided by the source
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,6 +102,8 @@ def distance_m(rules: Rules, fix: Fix) -> float:
 def classify(rules: Rules, fix: Fix) -> str:
     """'away' only when the whole accuracy circle is outside the geofence,
     'home' when the reported point is inside, otherwise 'uncertain'."""
+    if fix.zone is not None:
+        return fix.zone
     dist = distance_m(rules, fix)
     acc = fix.accuracy_m or 0.0
     if dist - acc > rules.radius_m:
@@ -128,23 +134,36 @@ def _age(seconds: float) -> str:
     return f"{minutes // 60}h {minutes % 60}m ago"
 
 
-def _maps_link(fix: Fix) -> str:
+def _maps_link(fix: Fix) -> str | None:
+    if fix.lat is None:
+        return None
     # %2C, not ",": ntfy's Actions header is comma-separated and rejects the
     # whole push (HTTP 400) if the URL contains a bare comma.
     return f"https://maps.google.com/?q={fix.lat:.6f}%2C{fix.lon:.6f}"
 
 
-def _where(rules: Rules, fix: Fix) -> tuple[str, str]:
+def describe_fix(rules: Rules, fix: Fix) -> str:
+    """One-line description for the log and --status."""
+    if fix.lat is None:
+        return f"{fix.place} {fix.detail}".strip()
+    return (f"{fix.lat:.6f},{fix.lon:.6f} ±{fix.accuracy_m or '?'} m, "
+            f"{distance_m(rules, fix):.0f} m from residence")
+
+
+def _where(rules: Rules, fix: Fix) -> str:
+    if fix.lat is None:
+        return f"near {fix.place}, away from {rules.residence_name}"
     dist = describe_distance(distance_m(rules, fix))
     direction = compass_direction(rules.residence_lat, rules.residence_lon, fix.lat, fix.lon)
-    return dist, direction
+    return f"about {dist} {direction} of {rules.residence_name}"
 
 
 def away_sms_text(rules: Rules, state: State, fix: Fix, now: float,
                   calling_now: bool = False) -> str:
-    dist, direction = _where(rules, fix)
-    location = (f"{dist} {direction} of {rules.residence_name} "
-                f"(location from {_age(now - fix.ts)}). Map: {_maps_link(fix)}")
+    link = _maps_link(fix)
+    location = (f"{_where(rules, fix).removeprefix('about ')} "
+                f"(location from {_age(now - fix.ts)}). "
+                + (f"Map: {link}" if link else "Open Find My for the exact spot."))
     if state.incident_sms_count == 0:
         call_note = " Calling front desk now." if calling_now else ""
         return (f"ALERT {_clock(now)}: {rules.parent_name}'s wallet has left the geofence. "
@@ -156,19 +175,17 @@ def away_sms_text(rules: Rules, state: State, fix: Fix, now: float,
 
 
 def caregiver_call_text(rules: Rules, fix: Fix, now: float) -> str:
-    dist, direction = _where(rules, fix)
     msg = (f"Alert. {rules.parent_name}'s wallet has left {rules.residence_name}. "
-           f"It was last detected about {dist} {direction} of the building, "
+           f"It was last detected {_where(rules, fix)}, "
            f"{_age(now - fix.ts).replace('min', 'minutes')}. "
-           "Check your phone notifications for a map link. ")
+           "Check your phone notifications for details. ")
     return msg + "Repeating. " + msg
 
 
 def call_text(rules: Rules, fix: Fix, now: float) -> str:
-    dist, direction = _where(rules, fix)
     msg = (f"Hello, this is an automated family safety alert about {rules.parent_name}, "
            f"a resident at {rules.residence_name}. The tracker in {rules.parent_name}'s "
-           f"wallet was last detected about {dist} {direction} of the building, "
+           f"wallet was last detected {_where(rules, fix)}, "
            f"{_age(now - fix.ts).replace('min', 'minutes')}. "
            f"Please check whether {rules.parent_name} has left the residence, "
            "and contact the family. ")

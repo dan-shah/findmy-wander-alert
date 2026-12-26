@@ -18,3 +18,4 @@ logs/
 __pycache__/
 .pytest_cache/
 .DS_Store
+findmy_reader/FindMyReader.app/
