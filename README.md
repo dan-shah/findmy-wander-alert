@@ -219,6 +219,22 @@ Stop: `launchctl bootout gui/$(id -u)/com.dadtracker.monitor`
   your password changed: re-run `findmy_login.py`. If sign-in itself fails,
   Apple may have changed something again — check the FindMy.py issues.
 
+## macOS 27.3.1 and later: reading the Find My app
+
+macOS 27.3.1 refuses to give this project the sign-in headers described below,
+so `LOCATION_SOURCE=findmy` no longer works there. Use `findmyapp` instead:
+
+1. Run `findmy_reader/build.sh`, then allow `FindMyReader.app` in System
+   Settings > Privacy & Security > System & App Protection Override.
+2. Leave Find My open on the **Items** tab, on a Mac that stays in one place.
+   The Mac must stay **unlocked**: a locked screen hides Find My, and checks fail.
+   The monitor keeps the screen on so it doesn't lock itself; don't lock it by hand.
+3. Set the `FINDMY_APP_*` values in `.env` and check them with
+   `monitor.py --probe`.
+
+It only knows the distance from the Mac (0.1 mi steps) and a street or town, so
+it can miss someone who leaves but stays about the same distance from the Mac.
+
 ## How the Apple sign-in works (and why not to upgrade casually)
 
 Since 2026-10-12, Apple only issues the Find My token (`searchPartyToken`) to

@@ -31,9 +31,10 @@ from typing import Iterator
 import requests
 
 from airpinpoint import AirpinpointClient
+from findmy_app_source import FindMyAppSource, keep_screen_on
 from findmy_source import FindMySource
 from config import PROJECT_DIR, Config, ConfigError, load_config
-from incident import Action, Fix, State, call_text, classify, distance_m, is_paused, step
+from incident import Action, Fix, State, call_text, classify, describe_fix, is_paused, step
 from notifier import DryRunNotifier, Notifier
 
 STATE_PATH = PROJECT_DIR / "state.json"
@@ -91,6 +92,10 @@ def make_notifier(cfg: Config, dry_run: bool):
 def make_source(cfg: Config):
     if cfg.location_source == "airpinpoint":
         return AirpinpointClient(cfg.airpinpoint_key, cfg.trackable_id, cfg.lookback_hours)
+    if cfg.location_source == "findmyapp":
+        return FindMyAppSource(cfg.app_item_name, cfg.app_home_mi, cfg.app_tolerance_mi,
+                               cfg.app_home_places, cfg.app_vague_places,
+                               cfg.findmy_account_file.parent / "findmy_screen.json")
     return FindMySource(cfg.findmy_key_file, cfg.findmy_account_file, cfg.findmy_anisette_libs)
 
 
@@ -108,8 +113,7 @@ def run_cycle(cfg: Config, client, notifier, store: StateStore,
     now = time.time() if now is None else now
     with store.locked() as state:
         if fix:
-            log.info("Fix %.6f,%.6f ±%s m, %.0f m from residence (%s), age %.0f min",
-                     fix.lat, fix.lon, fix.accuracy_m or "?", distance_m(cfg.rules, fix),
+            log.info("Fix %s (%s), age %.0f min", describe_fix(cfg.rules, fix),
                      classify(cfg.rules, fix), (now - fix.ts) / 60)
         elif error is None:
             log.info("No valid location in the last %s h", cfg.lookback_hours)
@@ -155,10 +159,9 @@ def cmd_status(cfg: Config, client, store: StateStore) -> None:
     if fix is None:
         print("\nNo valid location returned.")
         return
-    print(f"\nLatest fix: {fix.lat:.6f},{fix.lon:.6f} ±{fix.accuracy_m or '?'} m, "
+    print(f"\nLatest fix: {describe_fix(cfg.rules, fix)}, "
           f"reported {datetime.fromtimestamp(fix.ts):%c} ({(now - fix.ts) / 60:.0f} min ago)")
-    print(f"Distance from residence: {distance_m(cfg.rules, fix):.0f} m "
-          f"(geofence {cfg.rules.radius_m:.0f} m) -> {classify(cfg.rules, fix).upper()}")
+    print(f"-> {classify(cfg.rules, fix).upper()}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -215,6 +218,8 @@ def main(argv: list[str] | None = None) -> int:
     log.info("Monitoring via %s every %ds (geofence %.0f m around %s)%s",
              cfg.location_source, cfg.check_interval_s, cfg.rules.radius_m,
              cfg.rules.residence_name, " [DRY RUN]" if args.dry_run else "")
+    if cfg.location_source == "findmyapp" and not args.once:
+        keep_screen_on()
     while True:
         started = time.monotonic()
         try:

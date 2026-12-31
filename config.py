@@ -33,13 +33,18 @@ class Config:
     caregiver_methods: tuple[str, ...]   # any of: push, sms
     ntfy_server: str
     ntfy_topic: str
-    location_source: str    # findmy | airpinpoint
+    location_source: str    # findmyapp | findmy | airpinpoint
     findmy_key_file: Path
     findmy_account_file: Path
     findmy_anisette_libs: Path
     airpinpoint_key: str
     trackable_id: str
     watchdog_url: str = ""   # dead-man's switch pinged after each good fetch
+    app_item_name: str = ""          # LOCATION_SOURCE=findmyapp
+    app_home_mi: float = 0.0
+    app_tolerance_mi: float = 0.1
+    app_home_places: tuple[str, ...] = ()
+    app_vague_places: tuple[str, ...] = ()
 
 
 def _bool(v: str) -> bool:
@@ -115,8 +120,13 @@ def load_config(require_twilio: bool = True, require_location: bool = True,
                       "anyone who guesses it can read the alerts")
 
     source = get("LOCATION_SOURCE", "findmy").lower()
-    if source not in ("findmy", "airpinpoint"):
-        errors.append(f"LOCATION_SOURCE={source!r} must be 'findmy' or 'airpinpoint'")
+    if source not in ("findmyapp", "findmy", "airpinpoint"):
+        errors.append(f"LOCATION_SOURCE={source!r} must be 'findmyapp', 'findmy' or 'airpinpoint'")
+    use_app = require_location and source == "findmyapp"
+
+    def places(name: str, required: bool) -> tuple[str, ...]:
+        return tuple(p.strip() for p in get(name, "", required=required).split(";") if p.strip())
+
     use_findmy = require_location and source == "findmy"
     use_airpinpoint = require_location and source == "airpinpoint"
 
@@ -152,6 +162,11 @@ def load_config(require_twilio: bool = True, require_location: bool = True,
         airpinpoint_key=get("AIRPINPOINT_API_KEY", required=use_airpinpoint),
         trackable_id=get("AIRPINPOINT_TRACKABLE_ID", required=use_airpinpoint),
         watchdog_url=watchdog_url,
+        app_item_name=get("FINDMY_APP_ITEM_NAME", "", required=use_app),
+        app_home_mi=num("FINDMY_APP_HOME_MILES", "", 0, 5000) if use_app else 0.0,
+        app_tolerance_mi=num("FINDMY_APP_TOLERANCE_MILES", "0.1", 0, 5),
+        app_home_places=places("FINDMY_APP_HOME_PLACES", use_app),
+        app_vague_places=places("FINDMY_APP_VAGUE_PLACES", False),
     )
     if errors:
         raise ConfigError("Fix these in .env:\n  - " + "\n  - ".join(errors))
